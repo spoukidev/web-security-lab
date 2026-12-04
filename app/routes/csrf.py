@@ -16,6 +16,11 @@ def current_user():
     return get_database().execute("SELECT id, username, email FROM users WHERE id = ?", (user_id,)).fetchone()
 
 
+def constant_time_equals(supplied: str, expected: str) -> bool:
+    """Compare as UTF-8 bytes; hmac.compare_digest raises TypeError on non-ASCII str."""
+    return hmac.compare_digest(supplied.encode("utf-8"), expected.encode("utf-8"))
+
+
 def csrf_token() -> str:
     """Create one session-bound synchronizer token for the local secure lab."""
     token = session.get("csrf_token")
@@ -30,12 +35,15 @@ def is_same_origin_request() -> bool:
     expected = request.host_url.rstrip("/")
     origin = request.headers.get("Origin")
     if origin:
-        return hmac.compare_digest(origin.rstrip("/"), expected)
+        return constant_time_equals(origin.rstrip("/"), expected)
     referer = request.headers.get("Referer")
     if not referer:
         return False
-    parsed = urlsplit(referer)
-    return hmac.compare_digest(f"{parsed.scheme}://{parsed.netloc}", expected)
+    try:
+        parsed = urlsplit(referer)
+    except ValueError:  # e.g. "http://[::1" (invalid IPv6 literal)
+        return False
+    return constant_time_equals(f"{parsed.scheme}://{parsed.netloc}", expected)
 
 
 @blueprint.route("/change-email", methods=["GET", "POST"])
@@ -52,7 +60,7 @@ def change_email() -> tuple[str, int] | str:
         new_email = request.form.get("email", "").strip()
         if not new_email.endswith("@example.test"):
             error_message = "Use a fake @example.test address only."
-        elif mode == "secure" and (not hmac.compare_digest(request.form.get("csrf_token", ""), token) or not is_same_origin_request()):
+        elif mode == "secure" and (not constant_time_equals(request.form.get("csrf_token", ""), token) or not is_same_origin_request()):
             error_message = "Secure mode rejected the request: CSRF token or request origin is invalid."
         else:
             # INTENTIONALLY VULNERABLE

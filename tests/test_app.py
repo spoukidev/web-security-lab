@@ -255,3 +255,22 @@ def test_csrf_secure_mode_accepts_valid_token_and_origin(client) -> None:
     assert form.status_code == 200
     assert response.status_code == 200
     assert b"fake local email address was changed" in response.data
+
+
+def test_csrf_secure_mode_rejects_non_ascii_token_without_crashing(client) -> None:
+    login_fake_user(client)
+    client.get("/change-email?mode=secure")
+    response = client.post("/change-email?mode=secure", data={"email": "csrf-secure@example.test", "csrf_token": "tökén"}, headers={"Origin": "http://localhost"})
+    assert response.status_code == 200
+    assert b"CSRF token or request origin is invalid" in response.data
+
+
+def test_csrf_secure_mode_rejects_malformed_origin_without_crashing(client) -> None:
+    login_fake_user(client)
+    client.get("/change-email?mode=secure")
+    with client.session_transaction() as session_data:
+        token = session_data["csrf_token"]
+    for header, value in (("Origin", "http://lócalhost"), ("Referer", "http://lócalhost/"), ("Referer", "http://[::1")):
+        response = client.post("/change-email?mode=secure", data={"email": "csrf-secure@example.test", "csrf_token": token}, headers={header: value})
+        assert response.status_code == 200
+        assert b"CSRF token or request origin is invalid" in response.data
